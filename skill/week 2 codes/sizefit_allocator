@@ -1,0 +1,72 @@
+package waypoint.allocation;
+
+import waypoint.model.*;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * Allocates the smallest available spot that fits the vehicle.
+ *
+ * A compact vehicle can use a large spot only when no compact
+ * spot is available.
+ */
+public final class SizeFitAllocator implements SpotAllocator {
+
+    private final List<Spot> spots;
+    private final ReentrantLock lock = new ReentrantLock();
+
+    public SizeFitAllocator(List<Spot> spots) {
+        this.spots = List.copyOf(spots);
+    }
+
+    @Override
+    public Spot allocate(Vehicle vehicle) throws NoSpotAvailable {
+        if (vehicle == null) {
+            throw new IllegalArgumentException("Vehicle cannot be null");
+        }
+
+        lock.lock();
+        try {
+            List<Spot> available = spots.stream()
+                    .filter(spot -> !spot.isOccupied())
+                    .filter(spot -> SpotType.fits(vehicle.size(), spot.type()))
+                    .toList();
+
+            if (available.isEmpty()) {
+                throw new NoSpotAvailable();
+            }
+
+            Spot selected = available.stream()
+                    .filter(spot -> spot.type() instanceof SpotType.Compact)
+                    .findFirst()
+                    .orElseGet(() -> available.stream()
+                            .min(Comparator.comparingInt(
+                                    spot -> spot.type() instanceof SpotType.Large ? 2 : 1))
+                            .orElseThrow(NoSpotAvailable::new));
+
+            if (selected.tryAssign(vehicle.id())) {
+                return selected;
+            }
+
+            throw new NoSpotAvailable();
+
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public void release(Spot spot) {
+        if (spot == null) {
+            throw new IllegalArgumentException("Spot cannot be null");
+        }
+
+        lock.lock();
+        try {
+            spot.release();
+        } finally {
+            lock.unlock();
+        }
+    }
+}
